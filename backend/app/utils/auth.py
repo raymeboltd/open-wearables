@@ -98,6 +98,7 @@ async def get_sdk_auth(
     db: DbSession,
     token: Annotated[str | None, Depends(oauth2_scheme)] = None,
     x_open_wearables_api_key: str | None = Header(None, alias="X-Open-Wearables-API-Key"),
+    authorization: str | None = Header(None),
 ) -> SDKAuthContext:
     """Authenticate SDK requests using either SDK user token or API key.
 
@@ -109,6 +110,13 @@ async def get_sdk_auth(
     """
     # Import here to avoid circular imports
     from app.services.api_key_service import api_key_service
+
+    # OW SDK sends raw JWT without "Bearer " prefix — extract it from the
+    # raw Authorization header when OAuth2PasswordBearer returns None.
+    if not token and authorization:
+        raw = authorization.removeprefix("Bearer ").strip()
+        if raw:
+            token = raw
 
     # Try SDK user token first
     if token:
