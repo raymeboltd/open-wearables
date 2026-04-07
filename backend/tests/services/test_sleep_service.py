@@ -199,7 +199,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         # "sleeping" should go to sleeping_seconds, NOT deep_seconds
         assert metrics["deep_seconds"] == 0
@@ -230,7 +230,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         # deep should be 0 — sleeping is not deep
         assert metrics["deep_seconds"] == 0
@@ -260,7 +260,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         assert metrics["sleeping_seconds"] == 0
         assert metrics["light_seconds"] == 45 * 60  # 45 min
@@ -278,14 +278,14 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, _ = _calculate_final_metrics(stages)
+        metrics, _, _ = _calculate_final_metrics(stages)
 
         # No in_bed stages → fallback includes sleeping_seconds
         assert metrics["in_bed_seconds"] == metrics["sleeping_seconds"] + metrics["awake_seconds"]
 
     def test_empty_stages(self) -> None:
         """Empty stages list should return zero metrics."""
-        metrics, cleaned = _calculate_final_metrics([])
+        metrics, cleaned, _ = _calculate_final_metrics([])
 
         assert metrics["sleeping_seconds"] == 0
         assert metrics["deep_seconds"] == 0
@@ -302,7 +302,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         # in_bed should be converted to sleeping
         assert metrics["sleeping_seconds"] == 7.5 * 3600
@@ -340,7 +340,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         # sleeping wrapper must NOT be counted
         assert metrics["sleeping_seconds"] == 0
@@ -377,7 +377,7 @@ class TestCalculateFinalMetrics:
             ),
         ]
 
-        metrics, cleaned = _calculate_final_metrics(stages)
+        metrics, cleaned, _ = _calculate_final_metrics(stages)
 
         # Only detailed phases should be counted
         assert metrics["sleeping_seconds"] == 0
@@ -388,6 +388,41 @@ class TestCalculateFinalMetrics:
         # Hypnogram: only deep + light
         stage_types = {s.stage for s in cleaned}
         assert stage_types == {SleepStageType.DEEP, SleepStageType.LIGHT}
+
+
+    def test_has_detailed_stages_false_for_sleeping_only(self) -> None:
+        """iPhone-only sleep (sleeping + in_bed) should report has_detailed=False."""
+        stages = [
+            SleepStateStage(
+                stage=SleepStageType.IN_BED,
+                start_time=_dt("2026-04-10T22:00:00Z"),
+                end_time=_dt("2026-04-11T06:00:00Z"),
+            ),
+            SleepStateStage(
+                stage=SleepStageType.SLEEPING,
+                start_time=_dt("2026-04-10T22:30:00Z"),
+                end_time=_dt("2026-04-11T05:30:00Z"),
+            ),
+        ]
+        _, _, has_detailed = _calculate_final_metrics(stages)
+        assert has_detailed is False
+
+    def test_has_detailed_stages_true_for_deep_rem(self) -> None:
+        """Apple Watch sleep with stage data should report has_detailed=True."""
+        stages = [
+            SleepStateStage(
+                stage=SleepStageType.DEEP,
+                start_time=_dt("2026-04-10T23:00:00Z"),
+                end_time=_dt("2026-04-11T00:00:00Z"),
+            ),
+            SleepStateStage(
+                stage=SleepStageType.REM,
+                start_time=_dt("2026-04-11T00:00:00Z"),
+                end_time=_dt("2026-04-11T01:00:00Z"),
+            ),
+        ]
+        _, _, has_detailed = _calculate_final_metrics(stages)
+        assert has_detailed is True
 
 
 class TestFinishSleep:

@@ -321,10 +321,13 @@ def handle_sleep_data(
     finalize_stale_sleeps.delay()
 
 
-def _calculate_final_metrics(stages: list[SleepStateStage]) -> tuple[dict, list[SleepStage]]:
+def _calculate_final_metrics(stages: list[SleepStateStage]) -> tuple[dict, list[SleepStage], bool]:
     """
     Recalculate metrics from stages, handling overlaps by prioritizing earlier segments.
-    Returns (metrics_dict, cleaned_stages_list).
+    Returns (metrics_dict, cleaned_stages_list, has_detailed_stages).
+
+    has_detailed_stages is True when light/deep/rem data is present (Apple Watch or
+    wearable). False for iPhone-only sleep that only reports in_bed/sleeping/awake.
 
     Input stages are now list[SleepStateStage] Pydantic models with normalized stage values.
     """
@@ -418,7 +421,7 @@ def _calculate_final_metrics(stages: list[SleepStateStage]) -> tuple[dict, list[
             + metrics["rem_seconds"]
         )
 
-    return metrics, cleaned_stages
+    return metrics, cleaned_stages, has_detailed
 
 
 def finish_sleep(db_session: DbSession, user_id: str, state: SleepState) -> None:
@@ -436,7 +439,7 @@ def finish_sleep(db_session: DbSession, user_id: str, state: SleepState) -> None
 
     # Recalculate metrics from stages to handle overlaps/duplicates
     # state.stages is a list[SleepStateStage]
-    metrics, cleaned_stages = _calculate_final_metrics(state.stages)
+    metrics, cleaned_stages, has_detailed_stages = _calculate_final_metrics(state.stages)
 
     if cleaned_stages:
         start_time = cleaned_stages[0].start_time
@@ -467,7 +470,7 @@ def finish_sleep(db_session: DbSession, user_id: str, state: SleepState) -> None
                     existing_state_stages.append(SleepStateStage.model_validate(s))
 
         # Recalculate from the union of both stage lists.
-        metrics, cleaned_stages = _calculate_final_metrics(existing_state_stages + state.stages)
+        metrics, cleaned_stages, has_detailed_stages = _calculate_final_metrics(existing_state_stages + state.stages)
 
         # Expand the session window to cover both records.
         start_time = min(adjacent.start_datetime, start_time)
@@ -502,13 +505,16 @@ def finish_sleep(db_session: DbSession, user_id: str, state: SleepState) -> None
         device_model=state.device_model,
     )
 
+    # Only write stage breakdown when detailed stage data is available
+    # (Apple Watch / wearable). iPhone-only sleep cannot distinguish
+    # deep/light/REM — writing 0 instead of NULL corrupts downstream averages.
     detail = EventRecordDetailCreate(
         record_id=sleep_record.id,
         sleep_total_duration_minutes=int(total_sleep_seconds // 60),
         sleep_time_in_bed_minutes=int(metrics["in_bed_seconds"] // 60),
-        sleep_deep_minutes=int(metrics["deep_seconds"] // 60),
-        sleep_rem_minutes=int(metrics["rem_seconds"] // 60),
-        sleep_light_minutes=int(metrics["light_seconds"] // 60),
+        sleep_deep_minutes=int(metrics["deep_seconds"] // 60) if has_detailed_stages else None,
+        sleep_rem_minutes=int(metrics["rem_seconds"] // 60) if has_detailed_stages else None,
+        sleep_light_minutes=int(metrics["light_seconds"] // 60) if has_detailed_stages else None,
         sleep_awake_minutes=int(metrics["awake_seconds"] // 60),
         sleep_efficiency_score=None,  # TODO: Implement efficiency score
         is_nap=False,  # TODO: Infer if nap, maybe from sleep length < 1 hour / 2 hours?
